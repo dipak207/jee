@@ -20,6 +20,22 @@ npm run build
 npm start -- --demo
 ```
 
+## Continuous integration and deployment
+
+[JEE CI](https://github.com/dipak207/jee/actions/workflows/ci.yml) runs on pull requests targeting `main` and on pushes to `main`. It installs Node 24 dependencies from the lockfile, runs the Node tests, builds the app, and runs the Chromium tests. Browser tests start a local app with an in-memory database and test-only staff credentials.
+
+[Render](https://dashboard.render.com/) handles deployment after the GitHub checks on `main` pass.
+
+1. For a new service, choose **New → Blueprint**, connect `dipak207/jee` through the GitHub integration, and select the `main` branch. Review the resources before applying the Blueprint. It provisions a paid Starter web service in Singapore and a 1 GB disk mounted at `/var/data`.
+2. For an existing Render service, connect the GitHub repo and `main` branch in its settings. Use the build command, start command, health check, persistent disk, and environment variables in [render.yaml](render.yaml). Set **Auto-Deploy → After CI Checks Pass**.
+3. Once the service is running, create its publisher token from the Render service shell and restart the service so it reads the staff profile.
+
+```sh
+npm run staff -- pdf-teacher publisher
+```
+
+The health check uses `/api/health`. SQLite, uploaded question images, and staff profiles persist on the disk. Open `/teacher` on the Render HTTPS URL to create student links. GitHub Actions uses no Render deploy secrets. Deploying with an attached disk briefly restarts the app, so merge changes outside scheduled exams.
+
 ## Make a student link from two PDFs
 
 Create a publisher token once, then start or restart the local or hosted app.
