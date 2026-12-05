@@ -48,8 +48,8 @@ function send(response, status, body) {
   response.end(JSON.stringify(body));
 }
 
-function requirePaper(store, id) {
-  const paper = store.paper(id);
+async function requirePaper(store, id, lock = false) {
+  const paper = await store.paper(id, lock);
   demand(paper, 404, 'Paper not found.');
   return paper;
 }
@@ -70,20 +70,20 @@ function attemptView(attempt, paper, now) {
   return { ...current, status: 'submitted', result: JSON.parse(attempt.result) };
 }
 
-function finalize(store, attempt, paper, submittedAt, reason) {
-  store.finish(attempt.id, submittedAt, grade(paper, JSON.parse(attempt.responses)), reason);
+async function finalize(store, attempt, paper, submittedAt, reason) {
+  await store.finish(attempt.id, submittedAt, grade(paper, JSON.parse(attempt.responses)), reason);
   return store.attempt(attempt.id);
 }
 
 function updateAttempt({ store, request, id, action, questionId, incidentId, body, clock }) {
-  return store.transaction(() => {
-    let attempt = store.attempt(id);
+  return store.transaction(async (tx) => {
+    let attempt = await tx.attempt(id, true);
     authorizeAttempt(request, attempt);
-    const paper = requirePaper(store, attempt.paper_id);
+    const paper = await requirePaper(tx, attempt.paper_id);
     const now = clock();
 
     if (attempt.submitted_at === null && now >= attempt.deadline_at) {
-      attempt = finalize(store, attempt, paper, attempt.deadline_at, 'time_limit');
+      attempt = await finalize(tx, attempt, paper, attempt.deadline_at, 'time_limit');
     }
     if (action === 'answer') {
       if (attempt.submitted_at !== null) {
@@ -94,20 +94,20 @@ function updateAttempt({ store, request, id, action, questionId, incidentId, bod
       demand(typeof body.flagged === 'boolean', 400, 'Provide a boolean flagged value.');
       const responses = JSON.parse(attempt.responses);
       responses[questionId] = { answer: readAnswer(question, body.answer), flagged: body.flagged };
-      store.save(attempt.id, responses);
-      return [200, attemptView(store.attempt(attempt.id), paper, now)];
+      await tx.save(attempt.id, responses);
+      return [200, attemptView(await tx.attempt(attempt.id), paper, now)];
     }
     if (action === 'submit' && attempt.submitted_at === null) {
-      attempt = finalize(store, attempt, paper, now, 'manual');
+      attempt = await finalize(tx, attempt, paper, now, 'manual');
     }
     if (action === 'violation' && attempt.submitted_at === null) {
       const violationIds = JSON.parse(attempt.violation_ids);
       if (!violationIds.includes(incidentId)) {
         violationIds.push(incidentId);
-        store.recordViolations(attempt.id, violationIds);
+        await tx.recordViolations(attempt.id, violationIds);
         attempt = violationIds.length >= violationLimit
-          ? finalize(store, attempt, paper, now, 'fullscreen_limit')
-          : store.attempt(id);
+          ? await finalize(tx, attempt, paper, now, 'fullscreen_limit')
+          : await tx.attempt(id);
       }
     }
     return [200, attemptView(attempt, paper, now)];
@@ -125,7 +125,7 @@ async function staffRoute({ request, parts, store, staff, clock }) {
   demand(collection === 'papers' && parts.length <= 4, 404, 'Route not found.');
 
   if (!id && method === 'GET') {
-    const papers = store.papers().map((paper) => staffPaperView(actor, paper)).filter(Boolean);
+    const papers = (await store.papers()).map((paper) => staffPaperView(actor, paper)).filter(Boolean);
     return [200, papers.map((paper) => ({
       ...publicPaper(paper), status: paper.status, ownerId: paper.ownerId, approvals: paper.approvals
     }))];
@@ -134,20 +134,20 @@ async function staffRoute({ request, parts, store, staff, clock }) {
     const body = await readBody(request);
     const paper = readPaper(body, randomUUID(), actor.id, clock());
     authorize(actor, 'create', paper);
-    store.insertPaper(paper);
+    await store.insertPaper(paper);
     return [201, paper];
   }
   demand(id && validSlug(id), 404, 'Paper not found.');
   if (!action && method === 'GET') {
-    const paper = staffPaperView(actor, requirePaper(store, id));
+    const paper = staffPaperView(actor, await requirePaper(store, id));
     demand(paper, 403, 'This paper is outside your assigned access.');
     return [200, paper];
   }
 
   if (action === 'questions' && validSlug(item) && ['PUT', 'DELETE'].includes(method)) {
     const question = method === 'PUT' ? readQuestion(await readBody(request), item, actor.id) : null;
-    return store.transaction(() => {
-      const paper = requirePaper(store, id);
+    return store.transaction(async (tx) => {
+      const paper = await requirePaper(tx, id, true);
       const index = paper.questions.findIndex((entry) => entry.id === item);
       const existing = paper.questions[index];
       if (existing) authorize(actor, 'editQuestion', paper, existing.subject);
@@ -162,7 +162,7 @@ async function staffRoute({ request, parts, store, staff, clock }) {
         demand(existing, 404, 'Question not found.');
         paper.questions.splice(index, 1);
       }
-      store.updatePaper(paper);
+      await tx.updatePaper(paper);
       return [200, question ?? { deleted: item }];
     });
   }
@@ -170,8 +170,8 @@ async function staffRoute({ request, parts, store, staff, clock }) {
   const subjectApproval = method === 'PUT' && action === 'reviews' && item;
   const lifecycleAction = method === 'POST' && !item && ['submit', 'reopen', 'publish'].includes(action);
   demand(subjectApproval || lifecycleAction, 404, 'Route not found.');
-  return store.transaction(() => {
-    const paper = requirePaper(store, id);
+  return store.transaction(async (tx) => {
+    const paper = await requirePaper(tx, id, true);
     if (subjectApproval) {
       const subject = requireSubject(item);
       authorize(actor, 'approve', paper, subject);
@@ -194,7 +194,7 @@ async function staffRoute({ request, parts, store, staff, clock }) {
         paper.publishedAt = clock();
       }
     }
-    store.updatePaper(paper);
+    await tx.updatePaper(paper);
     return [200, staffPaperView(actor, paper)];
   });
 }
@@ -210,24 +210,24 @@ async function route(request, store, staff, clock) {
   if (group === 'health' && parts.length === 2 && method === 'GET') return [200, { status: 'ok' }];
 
   if (group === 'papers') {
-    if (method === 'GET' && parts.length === 2) return [200, store.published().filter((paper) => !paper.unlisted).map(publicPaper)];
+    if (method === 'GET' && parts.length === 2) return [200, (await store.published()).filter((paper) => !paper.unlisted).map(publicPaper)];
     if (method === 'GET' && parts.length === 3 && validSlug(id)) {
-      const paper = requirePaper(store, id);
+      const paper = await requirePaper(store, id);
       demand(paper.status === 'published', 404, 'Paper not found.');
       return [200, publicPaper(paper)];
     }
     if (method === 'POST' && parts.length === 4 && action === 'attempts' && validSlug(id)) {
       const { timing = 'standard' } = await readBody(request);
       demand(['standard', 'extended'].includes(timing), 400, 'Choose standard or extended timing.');
-      const paper = requirePaper(store, id);
+      const paper = await requirePaper(store, id);
       demand(paper.status === 'published', 404, 'Paper not found.');
       validatePublishedMath(paper);
       const startedAt = clock();
       const duration = timing === 'extended' ? Math.round(paper.durationSeconds * 4 / 3) : paper.durationSeconds;
       const attemptId = randomUUID();
       const accessToken = newToken();
-      store.insertAttempt(attemptId, paper.id, tokenHash(accessToken), startedAt, startedAt + duration * 1000);
-      return [201, { ...attemptView(store.attempt(attemptId), paper, startedAt), accessToken }];
+      await store.insertAttempt(attemptId, paper.id, tokenHash(accessToken), startedAt, startedAt + duration * 1000);
+      return [201, { ...attemptView(await store.attempt(attemptId), paper, startedAt), accessToken }];
     }
   }
 
@@ -256,7 +256,7 @@ export function createApi({ store, staff = new Map(), clock = Date.now, staticDi
         new URL(request.url, 'http://localhost').pathname
       );
       if (media && request.method === 'GET') {
-        const bytes = store.media(media[1], media[2]);
+        const bytes = await store.media(media[1], media[2]);
         demand(bytes, 404, 'Question image not found.');
         response.writeHead(200, {
           'Content-Type': 'image/png', 'Content-Length': bytes.length,

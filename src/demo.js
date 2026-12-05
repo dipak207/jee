@@ -3,8 +3,8 @@ import { readPaper, readQuestion } from './domain.js';
 export const demoId = 'demo-practice';
 
 export function seedDemo(store) {
-  store.transaction(() => {
-    if (store.paper(demoId)) return;
+  return store.transaction(async (tx) => {
+    if (await tx.paper(demoId)) return;
     const paper = readPaper({
       title: 'Three-question practice demo', kind: 'diagnostic', examYear: 2027, durationSeconds: 600
     }, demoId, 'demo-system', Date.now());
@@ -31,6 +31,6 @@ export function seedDemo(store) {
     }, id, paper.ownerId));
     paper.status = 'published';
     paper.publishedAt = Date.now();
-    store.insertPaper(paper);
+    await tx.insertPaper(paper);
   });
 }

@@ -71,14 +71,13 @@ export function publishPdfPaper(store, body, actor, now) {
   paper.uploadedPdf = true;
   paper.unlisted = true;
 
-  return store.transaction(() => {
-    const existing = store.paper(importId);
-    if (existing) {
+  return store.transaction(async (tx) => {
+    if (!await tx.insertPaper(paper)) {
+      const existing = await tx.paper(importId);
       demand(existing.uploadedPdf && existing.ownerId === actor.id, 409, 'This paper ID is already in use.');
       return [200, { paper: publicPaper(existing), path: `/test/${existing.id}` }];
     }
-    store.insertPaper(paper);
-    for (const item of media) store.insertMedia(paper.id, item.id, item.bytes);
+    for (const item of media) await tx.insertMedia(paper.id, item.id, item.bytes);
     return [201, { paper: publicPaper(paper), path: `/test/${paper.id}` }];
   });
 }

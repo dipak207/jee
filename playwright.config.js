@@ -12,6 +12,13 @@ export default defineConfig({
   webServer: {
     command: 'node src/main.js --demo',
     url: `${host}/api/health`,
-    env: { PORT: '4381', DB_PATH: ':memory:', STAFF_FILE: 'e2e/fixtures/staff.json' }
+    env: {
+      PORT: '4381',
+      DB_PATH: ':memory:',
+      DATABASE_URL: process.env.TEST_DATABASE_URL || '',
+      REQUIRE_DATABASE_URL: 'false',
+      PUBLISHER_TOKEN_SHA256: '',
+      STAFF_FILE: 'e2e/fixtures/staff.json'
+    }
   }
 });

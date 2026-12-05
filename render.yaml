@@ -3,22 +3,20 @@ services:
     name: dipak207-jee-mock
     runtime: node
     branch: main
-    plan: starter
+    plan: free
     region: singapore
     autoDeployTrigger: checksPass
     buildCommand: npm ci --include=dev && npm run build
     startCommand: npm start
     healthCheckPath: /api/health
-    disk:
-      name: jee-data
-      mountPath: /var/data
-      sizeGB: 1
     envVars:
       - key: NODE_VERSION
         value: '24.x'
       - key: HOST
         value: '0.0.0.0'
-      - key: DB_PATH
-        value: /var/data/jee-mock.sqlite
-      - key: STAFF_FILE
-        value: /var/data/staff.json
+      - key: REQUIRE_DATABASE_URL
+        value: 'true'
+      - key: DATABASE_URL
+        fromDatabase:
+          name: dipak207-jee-mock-db
+          property: connectionString

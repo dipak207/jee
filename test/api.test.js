@@ -8,10 +8,13 @@ import { newToken, tokenHash } from '../src/access.js';
 import { createApi } from '../src/api.js';
 import { demoId, seedDemo } from '../src/demo.js';
 import { openStore } from '../src/store.js';
+import { openPostgresStore } from '../src/postgres-store.js';
 
 async function setup(t, path = ':memory:') {
-  const store = openStore(path);
-  seedDemo(store);
+  const store = process.env.TEST_DATABASE_URL
+    ? await openPostgresStore(process.env.TEST_DATABASE_URL)
+    : openStore(path);
+  await seedDemo(store);
   let time = 1_800_000_000_000;
   const actorSpecs = {
     author: { roles: ['author', 'reviewer'], subjects: ['physics', 'mathematics'] },
@@ -35,7 +38,7 @@ async function setup(t, path = ':memory:') {
     if (closed) return;
     closed = true;
     await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
-    store.close();
+    await store.close();
   }
   t.after(close);
 
@@ -56,8 +59,9 @@ async function setup(t, path = ':memory:') {
 test('guest access, hidden keys, concurrent response writes, clear and final score', async (t) => {
   const { api, start } = await setup(t);
   const catalogue = await api('GET', '/papers');
-  assert.equal(catalogue[0].questionCount, 3);
-  assert.equal(catalogue[0].questions, undefined);
+  const demo = catalogue.find((paper) => paper.id === demoId);
+  assert.equal(demo.questionCount, 3);
+  assert.equal(demo.questions, undefined);
   const attempt = await start();
   assert.ok(attempt.questions.every((question) => !('correctAnswer' in question) && !('solution' in question)));
   const route = `/attempts/${attempt.id}`;
