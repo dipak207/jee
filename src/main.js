@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApi } from './api.js';
+import { tokenHash } from './access.js';
 import { seedDemo } from './demo.js';
 import { readStaffFile } from './staff-config.js';
 import { openPostgresStore } from './postgres-store.js';
@@ -10,7 +11,11 @@ import { openStore } from './store.js';
 const dbPath = process.env.DB_PATH || 'data/jee-mock.sqlite';
 const staffPath = process.env.STAFF_FILE || 'data/staff.json';
 const staffEntries = readStaffFile(staffPath, true);
-const publisherHash = process.env.PUBLISHER_TOKEN_SHA256;
+const publisherToken = process.env.PUBLISHER_TOKEN;
+if (publisherToken && !/^[A-Za-z0-9_-]{43}$/.test(publisherToken)) {
+  throw new Error('Set PUBLISHER_TOKEN to a 43-character base64url token.');
+}
+const publisherHash = process.env.PUBLISHER_TOKEN_SHA256 || (publisherToken && tokenHash(publisherToken));
 if (publisherHash) {
   if (!/^[0-9a-f]{64}$/.test(publisherHash)
     || staffEntries.some((entry) => entry.hash === publisherHash || entry.id === 'hosted-publisher')) {

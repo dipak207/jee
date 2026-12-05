@@ -17,6 +17,7 @@ export default defineConfig({
       DB_PATH: ':memory:',
       DATABASE_URL: process.env.TEST_DATABASE_URL || '',
       REQUIRE_DATABASE_URL: 'false',
+      PUBLISHER_TOKEN: '',
       PUBLISHER_TOKEN_SHA256: '',
       STAFF_FILE: 'e2e/fixtures/staff.json'
     }
