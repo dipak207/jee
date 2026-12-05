@@ -1,8 +1,15 @@
 import { test, expect } from '@playwright/test';
 
-async function start(page) {
+async function startDemo(page) {
   await page.goto('/');
-  await page.getByRole('button', { name: 'Start exam' }).click();
+  const demo = page.getByRole('article').filter({
+    has: page.getByRole('heading', { name: 'Three-question practice demo', exact: true })
+  });
+  await demo.getByRole('button', { name: 'Start exam', exact: true }).click();
+}
+
+async function start(page) {
+  await startDemo(page);
   await expect(page.getByRole('heading', { name: 'Question 1', exact: true })).toBeVisible();
   await expect.poll(() => page.evaluate(() => document.fullscreenElement === document.documentElement)).toBe(true);
 }
@@ -84,8 +91,7 @@ test('a browser denying fullscreen cannot start the attempt', async ({ page }) =
   page.on('request', (request) => {
     if (request.method() === 'POST' && request.url().endsWith('/attempts')) attempts++;
   });
-  await page.goto('/');
-  await page.getByRole('button', { name: 'Start exam' }).click();
+  await startDemo(page);
   await expect(page.getByRole('alert')).toContainText('Fullscreen is required.');
   expect(attempts).toBe(0);
 });
