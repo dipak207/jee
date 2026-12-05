@@ -1,0 +1,10 @@
+[
+  {
+    "id": "test-publisher",
+    "hash": "96ee49cd3cf1d7221fe8ef44d43cf684439013967395629e711c843cf986752c",
+    "roles": [
+      "publisher"
+    ],
+    "subjects": []
+  }
+]

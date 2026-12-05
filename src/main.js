@@ -15,7 +15,7 @@ const store = openStore(dbPath);
 if (process.argv.includes('--demo')) seedDemo(store);
 const server = createApi({ store, staff, staticDir: fileURLToPath(new URL('../dist/', import.meta.url)) });
 const port = Number(process.env.PORT || '3001');
-server.listen(port, '127.0.0.1', () => {
+server.listen(port, process.env.HOST || '127.0.0.1', () => {
   console.log(`JEE Main Mock Tests on http://127.0.0.1:${server.address().port}/`);
 });
 server.on('close', () => store.close());

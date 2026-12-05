@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { QuestionImages } from './QuestionImages.jsx';
 import { MathText } from './MathText.jsx';
 import { request, secondsLabel, subjectLabels } from './client.js';
 import { useExamGuard } from './useExamGuard.js';
@@ -183,13 +184,16 @@ export function Exam({ attempt, session, acceptAttempt }) {
               <h2 ref={title} tabIndex={-1}>Question {current + 1}</h2>
               <span>+4 correct · −1 incorrect</span>
             </div>
-            <p className="prompt"><MathText>{question.prompt}</MathText></p>
+            {question.figures?.length ? <QuestionImages key={question.id} question={question} />
+              : <p className="prompt"><MathText>{question.prompt}</MathText></p>}
+            {question.figures?.length > 0 && question.type === 'mcq' &&
+              <p className="printed-option-hint">Select the printed choice. A–D also correspond to 1–4.</p>}
             {question.type === 'mcq'
               ? <div className="options" role="radiogroup" aria-label="Answer choices">
                 {question.options.map((option) => <label className="option" key={option.id}>
                   <input type="radio" name={question.id} value={option.id}
                     checked={choice === option.id} onChange={() => changeChoice(option.id)} />
-                  <span className="option-key" aria-hidden="true">{option.id}</span>
+                  {!question.figures?.length && <span className="option-key" aria-hidden="true">{option.id}</span>}
                   <MathText>{option.text}</MathText>
                 </label>)}
               </div>

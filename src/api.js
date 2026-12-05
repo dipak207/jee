@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
+import { pdfImportBodyLimit, publishPdfPaper } from './pdf-import.js';
 import { serveStatic } from './static.js';
 import { authorize, authorizeAttempt, newToken, staffActor, staffPaperView, tokenHash } from './access.js';
 import {
@@ -9,7 +10,7 @@ import {
 
 const maxBodyBytes = 256 * 1024;
 
-function readBody(request) {
+function readBody(request, limit = maxBodyBytes) {
   demand(request.headers['content-type']?.split(';')[0].trim() === 'application/json',
     415, 'Send a JSON request body.');
   return new Promise((resolve, reject) => {
@@ -17,7 +18,7 @@ function readBody(request) {
     let bytes = 0;
     request.on('data', (chunk) => {
       bytes += chunk.length;
-      if (bytes > maxBodyBytes) {
+      if (bytes > limit) {
         reject(new ApiError(413, 'Request body is too large.'));
         data.length = 0;
         return;
@@ -26,7 +27,7 @@ function readBody(request) {
     });
     request.on('error', reject);
     request.on('end', () => {
-      if (bytes > maxBodyBytes) return;
+      if (bytes > limit) return;
       try {
         const body = JSON.parse(Buffer.concat(data).toString('utf8'));
         demand(body && typeof body === 'object' && !Array.isArray(body), 400, 'Provide a JSON object.');
@@ -117,6 +118,10 @@ async function staffRoute({ request, parts, store, staff, clock }) {
   const actor = staffActor(request, staff);
   const [collection, id, action, item] = parts;
   const { method } = request;
+  if (collection === 'pdf-imports' && parts.length === 1 && method === 'POST') {
+    demand(actor.roles.includes('publisher'), 403, 'A publisher token is required to share a PDF test.');
+    return publishPdfPaper(store, await readBody(request, pdfImportBodyLimit), actor, clock());
+  }
   demand(collection === 'papers' && parts.length <= 4, 404, 'Route not found.');
 
   if (!id && method === 'GET') {
@@ -205,7 +210,12 @@ async function route(request, store, staff, clock) {
   if (group === 'health' && parts.length === 2 && method === 'GET') return [200, { status: 'ok' }];
 
   if (group === 'papers') {
-    if (method === 'GET' && parts.length === 2) return [200, store.published().map(publicPaper)];
+    if (method === 'GET' && parts.length === 2) return [200, store.published().filter((paper) => !paper.unlisted).map(publicPaper)];
+    if (method === 'GET' && parts.length === 3 && validSlug(id)) {
+      const paper = requirePaper(store, id);
+      demand(paper.status === 'published', 404, 'Paper not found.');
+      return [200, publicPaper(paper)];
+    }
     if (method === 'POST' && parts.length === 4 && action === 'attempts' && validSlug(id)) {
       const { timing = 'standard' } = await readBody(request);
       demand(['standard', 'extended'].includes(timing), 400, 'Choose standard or extended timing.');
@@ -242,6 +252,19 @@ export function createApi({ store, staff = new Map(), clock = Date.now, staticDi
   return createServer(async (request, response) => {
     try {
       if (serveStatic(request, response, staticDir)) return;
+      const media = /^\/api\/papers\/([a-z0-9-]{1,64})\/media\/([a-z0-9-]{1,64})$/.exec(
+        new URL(request.url, 'http://localhost').pathname
+      );
+      if (media && request.method === 'GET') {
+        const bytes = store.media(media[1], media[2]);
+        demand(bytes, 404, 'Question image not found.');
+        response.writeHead(200, {
+          'Content-Type': 'image/png', 'Content-Length': bytes.length,
+          'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff'
+        });
+        response.end(bytes);
+        return;
+      }
       const [status, body] = await route(request, store, staff, clock);
       send(response, status, body);
     } catch (error) {

@@ -20,6 +20,22 @@ npm run build
 npm start -- --demo
 ```
 
+## Make a student link from two PDFs
+
+Create a publisher token once, then start or restart the local or hosted app.
+
+```sh
+npm run staff -- pdf-teacher publisher
+```
+
+Open **Upload PDFs** in the header or visit `/teacher`. Select the question paper and answer-key PDFs and choose **Prepare test**. The preview pairs numbered questions with answers. Check the preview, enter your publisher token, and choose **Create student link**. Share the resulting `/test/…` URL. Students can open it and sit the same timed, fullscreen exam as catalogue tests.
+
+- The browser crops the rendered PDF pages, preserving printed diagrams, equations and choices. Students can enlarge the crops. Original PDF files stay in the browser, and the server receives only the question crops and verified keys.
+- Use consecutive question numbers starting at 1 and key rows like `1. B` and `2. -14`. Single-choice keys can use A–D or 1–4. English image-only pages use bundled OCR. Use **Adjust question region** and edit the key for unusual layouts, unreadable scans, or answer keys that use question IDs instead of printed question numbers.
+- The share URL is unlisted and works for anyone with the link. Correct keys stay on the server until the student submits. Keys without worked solutions produce an answer review after submission.
+- A local URL works on your computer. For students to open the link from their own devices, run the app at a HTTPS address they can access. Use a persistent `DB_PATH` for saved tests and attempts. Set `HOST=0.0.0.0` when your hosting provider requires a public bind address.
+- Limits are 30 MB per input PDF, up to 75 questions, and up to four image regions per question. A 75-question import uses the current 180-minute Paper 1 distribution. Uploaded PDFs are cropped using free local libraries and require zero AI API keys.
+
 ## Exam behavior
 
 - Leaving fullscreen, switching tabs, or losing window focus locks and blurs the exam. Use **Return to fullscreen** to continue. The timer continues while the exam is locked.
@@ -67,6 +83,6 @@ npx playwright install chromium --only-shell
 npm run test:e2e
 ```
 
-The browser suite verifies fullscreen entry and refusal, refresh and deadline recovery, blurred and inert warnings, exact termination at the 10th violation, and rendered fractions in both answers and results. The Node suite covers scoring, deadline persistence, staff permissions, and malformed math.
+The browser suite verifies fullscreen entry and refusal, refresh and deadline recovery, blurred and inert warnings, exact termination at the 10th violation, rendered fractions in both answers and results, PDF-to-link publishing with a separate student browser, and scanned-PDF OCR. The Node suite covers scoring, deadline persistence, staff permissions, and malformed math.
 
 Local runtime database and staff profiles are kept in `data/`. Set `DB_PATH`, `STAFF_FILE`, or `PORT` to override the defaults.

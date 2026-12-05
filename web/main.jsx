@@ -1,10 +1,14 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { enterFullscreen, readSession, request, subjectLabels, writeSession } from './client.js';
+import { QuestionImages } from './QuestionImages.jsx';
 import { Exam } from './Exam.jsx';
 import { MathText } from './MathText.jsx';
 import 'katex/dist/katex.min.css';
 import './styles.css';
+import './pdf.css';
+
+const Teacher = lazy(() => import('./Teacher.jsx'));
 
 function Brand({ children }) {
   return <header className="site-header">
@@ -13,24 +17,24 @@ function Brand({ children }) {
   </header>;
 }
 
-function Catalogue({ papers, error, loading, onStart, starting }) {
+function Catalogue({ papers, error, loading, onStart, starting, shared }) {
   const [extended, setExtended] = useState(false);
   return <>
-    <Brand />
+    <Brand>{!shared && <a href="/teacher" className="button secondary">Upload PDFs</a>}</Brand>
     <main className="page">
       <section className="intro">
         <p className="eyebrow">B.E. / B.Tech · Paper 1</p>
-        <h1>JEE Main practice tests</h1>
-        <p>Attempt a timed paper and review your score and worked solutions.</p>
+        <h1>{shared ? 'Shared JEE Main test' : 'JEE Main practice tests'}</h1>
+        <p>Attempt a timed paper and review your score and answers.</p>
       </section>
       <div className="catalogue">
         <section>
-          <h2>Available tests</h2>
+          <h2>{shared ? 'Your test' : 'Available tests'}</h2>
           {loading && <p role="status">Loading tests…</p>}
           {!loading && !papers.length && !error && <p>There are no published tests yet.</p>}
           {papers.map((paper) => <article className="paper" key={paper.id}>
             <div>
-              <p className="eyebrow">{paper.kind === 'full' ? 'Full mock' : 'Diagnostic'} · {paper.examYear}</p>
+              <p className="eyebrow">{paper.uploadedPdf ? 'Uploaded PDF' : `${paper.kind === 'full' ? 'Full mock' : 'Diagnostic'} · ${paper.examYear}`}</p>
               <h3>{paper.title}</h3>
               <p>{paper.questionCount} questions · {Math.round(paper.durationSeconds * (extended ? 4 / 3 : 1) / 60)} min · {paper.questionCount * 4} marks</p>
             </div>
@@ -53,7 +57,7 @@ function Catalogue({ papers, error, loading, onStart, starting }) {
 
 function answerText(question, value) {
   if (value === null) return 'Unanswered';
-  if (question.type === 'numeric') return String(value);
+  if (question.type === 'numeric' || question.figures?.length) return String(value);
   const option = question.options.find((item) => item.id === value);
   return option ? `${option.id}. ${option.text}` : String(value);
 }
@@ -104,23 +108,27 @@ function Results({ attempt, onBack }) {
           <div className="question-meta">
             <h3>Question {index + 1}</h3><span>{question.marks > 0 ? '+' : ''}{question.marks} marks</span>
           </div>
-          <p className="prompt"><MathText>{question.prompt}</MathText></p>
-          {question.options && <ol className="review-options" type="A">
+          {question.figures?.length ? <QuestionImages question={question} />
+            : <p className="prompt"><MathText>{question.prompt}</MathText></p>}
+          {question.options && !question.figures?.length && <ol className="review-options" type="A">
             {question.options.map((option) => <li key={option.id}><MathText>{option.text}</MathText></li>)}
           </ol>}
           <div className="review-answers">
             <p><strong>Your answer</strong><MathText>{answerText(question, question.answer)}</MathText></p>
             <p><strong>Correct answer</strong><MathText>{answerText(question, question.correctAnswer)}</MathText></p>
           </div>
-          <p className="solution"><strong>Worked solution</strong><MathText>{question.solution}</MathText></p>
+          {question.solution && <p className="solution"><strong>Worked solution</strong><MathText>{question.solution}</MathText></p>}
         </article>;
       })}
     </main>
   </>;
 }
 
-function App() {
-  const [restorable] = useState(readSession);
+function App({ paperId }) {
+  const [restorable] = useState(() => {
+    const saved = readSession();
+    return !paperId || saved?.paperId === paperId ? saved : null;
+  });
   const [session, setSession] = useState(restorable);
   const [attempt, setAttempt] = useState(null);
   const [papers, setPapers] = useState([]);
@@ -132,11 +140,16 @@ function App() {
 
   useEffect(() => {
     let active = true;
-    request('/papers').then((items) => { if (active) setPapers(items); })
-      .catch(() => { if (active) setError('Could not load tests. Refresh to try again.'); })
+    request(paperId ? `/papers/${paperId}` : '/papers')
+      .then((items) => { if (active) setPapers(paperId ? [items] : items); })
+      .catch((failure) => {
+        if (active) setError(paperId && failure.status === 404
+          ? 'This test link is unavailable. Check the link with your teacher.'
+          : 'Could not load tests. Refresh to try again.');
+      })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, []);
+  }, [paperId]);
 
   const resume = useCallback(async () => {
     if (!session) return;
@@ -180,7 +193,7 @@ function App() {
       const next = await request(`/papers/${paper.id}/attempts`, {
         method: 'POST', body: { timing: extended ? 'extended' : 'standard' }
       });
-      const record = { id: next.id, token: next.accessToken };
+      const record = { id: next.id, token: next.accessToken, paperId: paper.id };
       writeSession(record);
       setSession(record);
       setAttempt(next);
@@ -197,6 +210,7 @@ function App() {
     setAttempt(null);
     setSession(null);
     setResumeError('');
+    if (paperId) window.location.assign('/');
   }
 
   if (attempt?.status === 'submitted') return <Results attempt={attempt} onBack={back} />;
@@ -208,7 +222,11 @@ function App() {
       <button type="button" className="button primary" onClick={() => void resume()}>Reconnect</button>
     </>}
   </main></>;
-  return <Catalogue papers={papers} error={error} loading={loading} onStart={begin} starting={starting} />;
+  return <Catalogue papers={papers} error={error} loading={loading} onStart={begin} starting={starting} shared={Boolean(paperId)} />;
 }
 
-createRoot(document.getElementById('root')).render(<App />);
+const pathname = window.location.pathname;
+const sharedPaper = /^\/test\/([a-z0-9-]{1,64})$/.exec(pathname)?.[1];
+createRoot(document.getElementById('root')).render(pathname === '/teacher'
+  ? <Suspense fallback={<p className="page" role="status">Loading the PDF workspace…</p>}><Teacher /></Suspense>
+  : <App paperId={sharedPaper} />);

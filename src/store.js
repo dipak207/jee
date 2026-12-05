@@ -12,6 +12,12 @@ export function openStore(path) {
       content TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS papers_by_status ON papers(status);
+    CREATE TABLE IF NOT EXISTS paper_media (
+      paper_id TEXT NOT NULL REFERENCES papers(id) ON DELETE CASCADE,
+      id TEXT NOT NULL,
+      bytes BLOB NOT NULL,
+      PRIMARY KEY (paper_id, id)
+    );
     CREATE TABLE IF NOT EXISTS attempts (
       id TEXT PRIMARY KEY,
       paper_id TEXT NOT NULL REFERENCES papers(id),
@@ -45,6 +51,11 @@ export function openStore(path) {
   const query = {
     published: db.prepare("SELECT content FROM papers WHERE status = 'published' ORDER BY rowid DESC"),
     papers: db.prepare('SELECT content FROM papers ORDER BY rowid DESC'),
+    insertMedia: db.prepare('INSERT INTO paper_media (paper_id, id, bytes) VALUES (?, ?, ?)'),
+    media: db.prepare(`
+      SELECT bytes FROM paper_media JOIN papers ON paper_media.paper_id = papers.id
+      WHERE paper_id = ? AND paper_media.id = ? AND papers.status = 'published'
+    `),
     paper: db.prepare('SELECT content FROM papers WHERE id = ?'),
     insertPaper: db.prepare('INSERT INTO papers (id, status, content) VALUES (?, ?, ?)'),
     updatePaper: db.prepare('UPDATE papers SET status = ?, content = ? WHERE id = ?'),
@@ -63,6 +74,8 @@ export function openStore(path) {
 
   return {
     published: () => query.published.all().map((row) => JSON.parse(row.content)),
+    insertMedia: (paperId, id, bytes) => query.insertMedia.run(paperId, id, bytes),
+    media: (paperId, id) => query.media.get(paperId, id)?.bytes,
     papers: () => query.papers.all().map((row) => JSON.parse(row.content)),
     paper: (id) => {
       const row = query.paper.get(id);

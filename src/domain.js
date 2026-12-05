@@ -114,18 +114,19 @@ export function validatePaper(paper) {
 export function validatePublishedMath(paper) {
   demand(paper.questions.length > 0, 422, 'This paper has no available questions.');
   for (const question of paper.questions) {
+    if (question.figures?.length) continue;
     for (const text of [question.prompt, question.solution, ...(question.options ?? []).map((option) => option.text)]) {
       checkMath(text, 'This paper', 422);
     }
   }
 }
 
-export function publicQuestion({ id, subject, chapter, type, prompt, options }) {
-  return { id, subject, chapter, type, prompt, options };
+export function publicQuestion({ id, subject, chapter, type, prompt, options, figures, transcript }) {
+  return { id, subject, chapter, type, prompt, options, figures, transcript };
 }
 
-export function publicPaper({ id, title, kind, examYear, durationSeconds, questions }) {
-  return { id, title, kind, examYear, durationSeconds, questionCount: questions.length };
+export function publicPaper({ id, title, kind, examYear, durationSeconds, questions, uploadedPdf }) {
+  return { id, title, kind, examYear, durationSeconds, questionCount: questions.length, uploadedPdf };
 }
 
 export function grade(paper, responses) {
