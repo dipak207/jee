@@ -1,6 +1,6 @@
 import { AnnotationMode, GlobalWorkerOptions, getDocument } from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
-import { layoutPage } from './pdf-layout.js';
+import { layoutPage, parseAnswerRows } from './pdf-layout.js';
 
 GlobalWorkerOptions.workerSrc = workerUrl;
 const maxPdf = 30 * 1024 * 1024;
@@ -22,7 +22,7 @@ export async function openPdf(file, maxPages) {
   }
 }
 
-export async function readLayouts(pdf, progress, scanPage) {
+export async function readLayouts(pdf, progress, scanPage, kind = 'paper') {
   const layouts = [];
   for (let index = 0; index < pdf.numPages; index++) {
     const page = await pdf.getPage(index + 1);
@@ -33,12 +33,18 @@ export async function readLayouts(pdf, progress, scanPage) {
       const height = item.height || Math.hypot(item.transform[2], item.transform[3]) || 10;
       return { x, baseline, right: x + item.width, top: Math.max(0, baseline - height), text: item.str };
     });
-    if (scanPage && spans.reduce((count, span) => count + span.text.trim().length, 0) < 12) {
+    let layout = layoutPage(view.width, view.height, spans);
+    const needsScan = kind === 'key'
+      ? !layout.rows.some((row) => /\bquestion\s+id\b/i.test(row) && /\banswer\b|\boption\b/i.test(row))
+        && parseAnswerRows(layout.rows).answers.size === 0
+      : spans.reduce((count, span) => count + span.text.trim().length, 0) < 12;
+    if (scanPage && needsScan) {
       progress(index + 1, pdf.numPages, true);
-      const scanned = await scanPage(() => renderPage(pdf, index, 3, 2600));
-      if (scanned.length > spans.length) spans = scanned;
+      const scanned = await scanPage(() => renderPage(pdf, index, 3, 2600), kind);
+      if (scanned.spans.length > spans.length) layout = layoutPage(view.width, view.height, scanned.spans);
+      layout.gridPairs = scanned.gridPairs;
     }
-    layouts.push(layoutPage(view.width, view.height, spans));
+    layouts.push(layout);
     progress(index + 1, pdf.numPages);
   }
   return layouts;
@@ -59,6 +65,10 @@ async function renderPage(pdf, number, scale, maxSide) {
   const canvasContext = canvas.getContext('2d', { alpha: false, willReadFrequently: true });
   await page.render({ canvas, canvasContext, viewport, annotationMode: AnnotationMode.DISABLE }).promise;
   return { canvas, natural, scale: viewport.scale };
+}
+
+export async function analysisImage(pdf, pageIndex) {
+  return (await renderPage(pdf, pageIndex, 2.8, 2200)).canvas.toDataURL('image/jpeg', .84).split(',')[1];
 }
 
 export async function pagePreview(pdf, pageIndex) {
@@ -97,7 +107,17 @@ function drawCrop(rendered, region) {
   if (!ink || ink.w < 10 || ink.h < 10) return null;
   const trimmed = canvasOf(ink.w, ink.h);
   trimmed.getContext('2d', { alpha: false }).drawImage(crop, ink.x, ink.y, ink.w, ink.h, 0, 0, ink.w, ink.h);
-  return trimmed.toDataURL('image/png');
+  let png = trimmed.toDataURL('image/png');
+  while (png.length > 2_000_000 && Math.min(trimmed.width, trimmed.height) >= 160) {
+    // Keep a lossless PNG while reducing the pixel dimensions for the upload limit.
+    const reduced = canvasOf(Math.floor(trimmed.width * .82), Math.floor(trimmed.height * .82));
+    reduced.getContext('2d').drawImage(trimmed, 0, 0, reduced.width, reduced.height);
+    trimmed.width = reduced.width;
+    trimmed.height = reduced.height;
+    trimmed.getContext('2d').drawImage(reduced, 0, 0);
+    png = trimmed.toDataURL('image/png');
+  }
+  return png;
 }
 
 export function makeCropRenderer(pdf, scale = 3, maxSide = 3200) {

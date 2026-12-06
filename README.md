@@ -40,11 +40,21 @@ npm run staff -- pdf-teacher publisher
 
 Open **Upload PDFs** in the header or visit `/teacher`. Select the question paper and answer-key PDFs and choose **Prepare test**. The preview pairs numbered questions with answers. Check the preview, enter your publisher token, and choose **Create student link**. Share the resulting `/test/…` URL. Students can open it and sit the same timed, fullscreen exam as catalogue tests.
 
-- The browser crops the rendered PDF pages, preserving printed diagrams, equations and choices. Students can enlarge the crops. Original PDF files stay in the browser, and the server receives only the question crops and verified keys.
-- Use consecutive question numbers starting at 1 and key rows like `1. B` and `2. -14`. Single-choice keys can use A–D or 1–4. English image-only pages use bundled OCR. Use **Adjust question region** and edit the key for unusual layouts, unreadable scans, or answer keys that use question IDs instead of printed question numbers.
+- PDF.js renders the paper at high resolution. Students see the original printed equations, figures, labels, and choices in zoomable, lossless PNG crops. Authored quizzes keep their editable KaTeX content. OCR and AI locate content for the preview.
+- The importer reads PDF text and detects question numbers, column order, and subject headings. For scans, browser-based OCR reads question anchors. A separate pass detects answer-table rules and reads the isolated cells. Text keys support rows such as `1. B` and `2. -14`, repeated question/answer columns, and `Question No. …` / `Answer …` rows.
+- For ID-based keys, the question paper must carry matching **Question ID** and, for keyed MCQs, the four **Option IDs**. A numeric ID is matched to its exact printed option. Grading supports single-choice A–D (or 1–4) and whole-number answers. Use **Paste numbered answers** or **Adjust question region** when any entry needs correction.
+- Local recognition keeps the PDFs in the teacher's browser and sends the verified keys and crops when publishing. Enable the optional AI workflow below for harder layouts.
 - The share URL is unlisted and works for anyone with the link. Correct keys stay on the server until the student submits. Keys without worked solutions produce an answer review after submission.
 - A local URL works on your computer. For students to open the link from their own devices, run the app at a HTTPS address they can access. For hosted tests use PostgreSQL with `DATABASE_URL`. Set `HOST=0.0.0.0` when your hosting provider requires a public bind address.
 - Limits are 30 MB per input PDF, up to 75 questions, and up to four image regions per question. A 75-question import uses the current 180-minute Paper 1 distribution. Uploaded PDFs are cropped using free local libraries and require zero AI API keys.
+
+## Optional AI-assisted detection
+
+Set `GEMINI_API_KEY` in the server environment to enable **Use Gemini to assist detection** for teachers. Use a Free Tier project with billing disabled for a zero-cost setup. The default is Gemini 3.1 Flash-Lite. On Render, set the secret in the service's Environment settings and redeploy. Leave it unset for fully local recognition.
+
+With the teacher's opt-in, a publisher-authenticated request sends rendered page images to Gemini, up to 25 pages per import. The model returns question boxes and answer-key entries. The importer keeps local crops when available, adds missing crops from the source PDF, and leaves scanner/model disagreements empty for review. If the quota is reached, the importer continues with local results. Google may use Free Tier requests to improve its products. [Gemini pricing](https://ai.google.dev/gemini-api/docs/pricing)
+
+The import follows a pattern used by assessment and document tools. Moodle and Inspera use dedicated math rendering for authored content and allow figures independently. Document OCR pipelines such as PaddleOCR separate layout, tables, and text before reading contents. This app combines layout-aware recognition with the original PDF rendering for imported papers. [Moodle MathJax](https://docs.moodle.org/502/en/MathJax_filter) · [Inspera editor](https://support.inspera.com/hc/en-us/articles/8573991383581-Question-editor-toolbar-overview) · [PaddleOCR layout analysis](https://www.paddleocr.ai/main/en/version2.x/ppstructure/overview.html)
 
 ## Exam behavior
 

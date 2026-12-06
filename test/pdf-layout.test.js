@@ -44,3 +44,15 @@ test('keys support pairs, columns and signed numerical values, and flag conflict
   assert.equal(rows[2].needsTypeCheck, true);
   assert.equal(rows[3].key, '');
 });
+
+test('key parser preserves transposed rows, negative answers and printed IDs', () => {
+  const result = parseAnswerRows([
+    'Question No. | 1 | 2 | 3', 'Correct Option | A | −12 | 4',
+    'Question ID   Correct Option ID', '111110001 | 333330001', '111110002 | -212'
+  ]);
+  assert.deepEqual([...result.answers], [[1, 'A'], [2, '-12'], [3, '4']]);
+  assert.deepEqual(result.questionIds, [
+    { number: 0, questionId: '111110001', answer: '333330001' },
+    { number: 0, questionId: '111110002', answer: '-212' }
+  ]);
+});

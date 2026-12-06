@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { request, subjectLabels } from './client.js';
-import { draftRows, findQuestionRegions, normalizedAnswer, parseAnswerRows } from './pdf-layout.js';
-import { makeCropRenderer, openPdf, pagePreview, readLayouts } from './pdf-files.js';
+import { combineAnswerEntries, draftRows, findQuestionRegions, normalizedAnswer, parseAnswerRows } from './pdf-layout.js';
+import { analysisImage, makeCropRenderer, openPdf, pagePreview, readLayouts } from './pdf-files.js';
+
+import { detectedSubjectOrder, mergeKeyAnalysis, mergePaperAnalysis } from './import-review.js';
 
 const subjectOrder = ['physics', 'chemistry', 'mathematics'];
 const orders = subjectOrder.flatMap((first) => subjectOrder
@@ -121,6 +123,9 @@ export default function Teacher() {
   const [pdf, setPdf] = useState(null);
   const [layout, setLayout] = useState('auto');
   const [scanNotice, setScanNotice] = useState('');
+  const [aiAvailable, setAiAvailable] = useState(false);
+  const [useAi, setUseAi] = useState(false);
+  const [bulkKeys, setBulkKeys] = useState('');
   const [layouts, setLayouts] = useState([]);
   const [order, setOrder] = useState(subjectOrder);
   const [parsed, setParsed] = useState(null);
@@ -140,6 +145,14 @@ export default function Teacher() {
   const unresolved = questions.filter(needsReview);
   const linkBox = useRef(null);
 
+  useEffect(() => {
+    let active = true;
+    request('/pdf-capabilities').then(({ ai }) => {
+      if (active) setAiAvailable(ai);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, []);
+
   useEffect(() => () => {
     if (pdf) void pdf.loadingTask.destroy().catch(() => {});
   }, [pdf]);
@@ -154,32 +167,74 @@ export default function Teacher() {
     let scanner;
     let scanFailed = false;
     let usedScan = false;
-    const scanPage = async (render) => {
-      if (scanFailed) return [];
+    const scanPage = async (render, kind) => {
+      if (scanFailed && !scanner) return { spans: [], gridPairs: [] };
       try {
         usedScan = true;
         scanner ??= await (await import('./pdf-ocr.js')).createScanReader();
         const { canvas, scale } = await render();
-        return await scanner.spans(canvas, scale);
+        const spans = await scanner.spans(canvas, scale);
+        const gridPairs = kind === 'key' ? await scanner.keyGrids(canvas) : [];
+        return { spans, gridPairs };
       } catch {
         scanFailed = true;
-        return [];
+        return { spans: [], gridPairs: [] };
       }
     };
+    let aiNotice = '';
+    let aiBudget = 25;
+    async function assist(doc, kind) {
+      if (!useAi || !aiAvailable || (aiBudget === 0 && aiNotice)) return [];
+      const results = [];
+      for (let page = 0; page < doc.numPages; page++) {
+        if (aiBudget-- <= 0) {
+          aiNotice ||= 'AI assistance reached the page limit for this import. Review the local results.';
+          break;
+        }
+        setBusy(`Checking ${kind === 'key' ? 'answer key' : 'question paper'} page ${page + 1} of ${doc.numPages} with AI…`);
+        try {
+          const image = await analysisImage(doc, page);
+          const { items } = await request('/staff/pdf-analysis', {
+            method: 'POST', token: token.trim(), body: { kind, image }
+          });
+          results.push({ page, items });
+        } catch (failure) {
+          aiNotice = failure.message || 'AI assistance could not read a page. Review the local results.';
+          if (failure.status !== 422 && failure.status !== 400) { aiBudget = 0; break; }
+        }
+      }
+      return results;
+    }
     try {
       paper = await openPdf(paperFile, 60);
       const pages = await readLayouts(paper, (page, total, scan) =>
         setBusy(`${scan ? 'Recognizing scanned' : 'Reading'} question paper page ${page} of ${total}…`), scanPage);
       key = await openPdf(keyFile, 30);
       const keyPages = await readLayouts(key, (page, total, scan) =>
-        setBusy(`${scan ? 'Recognizing scanned' : 'Reading'} answer key page ${page} of ${total}…`), scanPage);
-      const answers = parseAnswerRows(keyPages.flatMap((page) => page.rows));
-      const rows = draftRows(findQuestionRegions(pages, layout), answers, order);
-      setScanNotice(scanFailed
-        ? 'Some scanned pages could not be read automatically. Check question regions and enter missing answer keys.'
-        : usedScan ? 'English OCR was used for scanned pages. Check the cropped questions and recognized keys.' : '');
+        setBusy(`${scan ? 'Recognizing scanned' : 'Reading'} answer key page ${page} of ${total}…`), scanPage, 'key');
+      const text = parseAnswerRows(keyPages.flatMap((page) => page.gridPairs?.length
+        ? page.rows.filter((row) => /^(physics|chemistry|mathematics|maths)\s*:?$/i.test(row)) : page.rows));
+      const grid = keyPages.flatMap((page) => page.gridPairs ?? []);
+      const answers = combineAnswerEntries([...text.answers, ...grid]);
+      for (const number of text.conflicts) {
+        answers.conflicts.add(number);
+        answers.answers.delete(number);
+      }
+      const assistedKey = await assist(key, 'key');
+      const assistedPaper = await assist(paper, 'paper');
+      const detected = mergePaperAnalysis(findQuestionRegions(pages, layout), assistedPaper, pages);
+      const checked = mergeKeyAnalysis(answers, assistedKey, detected, text.questionIds);
+      const autoOrder = detectedSubjectOrder(detected, text.subjectOrder ?? order);
+      const rows = draftRows(detected, checked, autoOrder);
+      setOrder(autoOrder);
+      const notices = [];
+      if (scanFailed) notices.push('Some scanned pages could not be read automatically.');
+      if (usedScan) notices.push(`English OCR was used for scanned pages.${grid.length ? ' Table OCR read the answer cells.' : ''}`);
+      if (assistedKey.length || assistedPaper.length) notices.push('AI suggestions were checked against local recognition. Review the images and keys before publishing.');
+      if (aiNotice) notices.push(aiNotice);
+      setScanNotice(notices.join(' '));
       setLayouts(pages);
-      setParsed(answers);
+      setParsed(checked);
       setQuestions(rows.length ? rows : draftRows(new Map(), { answers: new Map([[1, '']]), conflicts: [] }, order));
       setSelected(1);
       setQuestionCount(Math.max(1, rows.length));
@@ -201,6 +256,7 @@ export default function Teacher() {
   function resetPreview() {
     setPdf(null);
     setQuestions([]);
+    setBulkKeys('');
     setConfirmed(false);
     setError('');
   }
@@ -208,6 +264,11 @@ export default function Teacher() {
   function update(index, patch) {
     setConfirmed(false);
     setQuestions((rows) => rows.map((question, i) => i === index ? { ...question, ...patch } : question));
+    if (Object.hasOwn(patch, 'key') && parsed.conflicts.has(index + 1)) {
+      const conflicts = new Set(parsed.conflicts);
+      conflicts.delete(index + 1);
+      setParsed({ ...parsed, conflicts });
+    }
   }
 
   function applyLayout(value) {
@@ -236,6 +297,29 @@ export default function Teacher() {
     });
     setQuestions(rows);
     setSelected(Math.min(selected, size));
+    setConfirmed(false);
+  }
+
+  function applyPastedKeys() {
+    const pasted = parseAnswerRows(bulkKeys.split('\n'));
+    if (!pasted.answers.size || pasted.conflicts.size) {
+      setError('Paste numbered answers such as 1. B or 2. -14. Resolve duplicates with different keys.');
+      return;
+    }
+    const saved = new Map(parsed.answers);
+    const conflicts = new Set(parsed.conflicts);
+    setQuestions((rows) => rows.map((row) => {
+      const answer = pasted.answers.get(row.number);
+      if (answer === undefined) return row;
+      return { ...row, key: answer };
+    }));
+    for (const [number, answer] of pasted.answers) {
+      if (number > questions.length) continue;
+      saved.set(number, answer);
+      conflicts.delete(number);
+    }
+    setParsed({ answers: saved, conflicts });
+    setError('');
     setConfirmed(false);
   }
 
@@ -318,6 +402,17 @@ export default function Teacher() {
           <label>Answer key PDF<input type="file" accept="application/pdf,.pdf" required
             disabled={Boolean(busy)} onChange={(event) => { resetPreview(); setKeyFile(event.target.files[0]); }} /></label>
           <button className="button primary" type="submit" disabled={Boolean(busy)}>Prepare test</button>
+          {aiAvailable && <div className="teacher-ai">
+            <label className="time-option">
+              <input type="checkbox" checked={useAi} disabled={Boolean(busy)}
+                onChange={(event) => setUseAi(event.target.checked)} /> Use Gemini to assist detection
+            </label>
+            {useAi && <>
+              <p>Gemini receives rendered pages of both PDFs. Google may use free-tier requests to improve its products.</p>
+              <label>Publisher token for AI<input type="password" autoComplete="off" required
+                value={token} disabled={Boolean(busy)} onChange={(event) => setToken(event.target.value)} /></label>
+            </>}
+          </div>}
         </form>
         {busy && <p className="teacher-status" role="status">{busy}</p>}
         {error && <p className="teacher-status error" role="alert">{error}</p>}
@@ -325,7 +420,7 @@ export default function Teacher() {
           <section className="teacher-card">
             <div className="teacher-heading">
               <h2>Check the extracted paper</h2>
-              <span>{questions.length} questions · {unresolved.length} need attention</span>
+              <span>{questions.length} questions · {questions.filter((question) => question.key).length} keys filled · {unresolved.length} need attention</span>
             </div>
             {scanNotice && <p className="teacher-status">{scanNotice}</p>}
             {!parsed.answers.size && <p className="error">
@@ -335,6 +430,12 @@ export default function Teacher() {
               Conflicting keys for question {Array.from(parsed.conflicts).sort((a, b) => a - b).join(', ')}.
             </p>}
             <fieldset disabled={Boolean(busy)}>
+              <details className="crop-details">
+                <summary>Paste numbered answers</summary>
+                <label>Answers to apply<textarea rows={4} value={bulkKeys} placeholder={'1. B\n2. -14'}
+                  onChange={(event) => setBulkKeys(event.target.value)} /></label>
+                <button type="button" className="button secondary" onClick={applyPastedKeys}>Apply pasted answers</button>
+              </details>
               <div className="teacher-meta">
                 <label>Test title<input required maxLength={150} value={title}
                   onChange={(event) => setTitle(event.target.value)} /></label>

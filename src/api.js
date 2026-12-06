@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
+import { analyzePdfPage, pdfAiBodyLimit } from './pdf-ai.js';
 import { pdfImportBodyLimit, publishPdfPaper } from './pdf-import.js';
 import { serveStatic } from './static.js';
 import { authorize, authorizeAttempt, newToken, staffActor, staffPaperView, tokenHash } from './access.js';
@@ -118,6 +119,11 @@ async function staffRoute({ request, parts, store, staff, clock }) {
   const actor = staffActor(request, staff);
   const [collection, id, action, item] = parts;
   const { method } = request;
+  if (collection === 'pdf-analysis' && parts.length === 1 && method === 'POST') {
+    demand(actor.roles.includes('publisher'), 403, 'A publisher token is required for AI-assisted import.');
+    const body = await readBody(request, pdfAiBodyLimit);
+    return [200, await analyzePdfPage(body)];
+  }
   if (collection === 'pdf-imports' && parts.length === 1 && method === 'POST') {
     demand(actor.roles.includes('publisher'), 403, 'A publisher token is required to share a PDF test.');
     return publishPdfPaper(store, await readBody(request, pdfImportBodyLimit), actor, clock());
@@ -207,6 +213,9 @@ async function route(request, store, staff, clock) {
   demand(api === 'api', 404, 'Route not found.');
 
   if (group === 'staff') return staffRoute({ request, parts: parts.slice(2), store, staff, clock });
+  if (group === 'pdf-capabilities' && parts.length === 2 && method === 'GET') {
+    return [200, { ai: Boolean(process.env.GEMINI_API_KEY) }];
+  }
   if (group === 'health' && parts.length === 2 && method === 'GET') return [200, { status: 'ok' }];
 
   if (group === 'papers') {

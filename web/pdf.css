@@ -96,3 +96,20 @@
 .printed-image img[hidden] { display: none; }
 .printed-question--zoom img { width: auto; min-width: 145%; max-width: none; }
 .printed-option-hint { margin: .5rem 0; }
+
+.teacher-ai {
+  display: grid;
+  gap: 8px;
+  grid-column: 1 / -1;
+}
+
+.teacher-ai p { margin: 0; }
+
+.teacher-review textarea {
+  display: block;
+  width: 100%;
+  margin: 8px 0 12px;
+  padding: 10px;
+  resize: vertical;
+  font: inherit;
+}
