@@ -48,7 +48,7 @@ function requiredText(value, label, maxLength) {
 export function readPaper(body, id, ownerId, createdAt) {
   const { kind, examYear } = body;
   demand(['full', 'diagnostic'].includes(kind), 400, 'Choose a full or diagnostic paper.');
-  demand(examYear === 2027, 400, 'This starter supports the 2027 Paper 1 rules.');
+  demand(examYear === 2026 || examYear === 2027, 400, 'Choose a 2026 or 2027 Paper 1 exam year.');
   const durationSeconds = kind === 'full' ? 10_800 : body.durationSeconds;
   demand(Number.isSafeInteger(durationSeconds) && durationSeconds >= 60
     && durationSeconds <= 10_800, 400, 'Duration must be a whole number of seconds from 60 to 10800.');
@@ -114,19 +114,19 @@ export function validatePaper(paper) {
 export function validatePublishedMath(paper) {
   demand(paper.questions.length > 0, 422, 'This paper has no available questions.');
   for (const question of paper.questions) {
-    if (question.figures?.length) continue;
+    if (question.figures?.length || question.blocks?.length) continue;
     for (const text of [question.prompt, question.solution, ...(question.options ?? []).map((option) => option.text)]) {
       checkMath(text, 'This paper', 422);
     }
   }
 }
 
-export function publicQuestion({ id, subject, chapter, type, prompt, options, figures, transcript }) {
-  return { id, subject, chapter, type, prompt, options, figures, transcript };
+export function publicQuestion({ id, subject, chapter, type, prompt, options, figures, transcript, blocks }) {
+  return { id, subject, chapter, type, prompt, options, figures, transcript, blocks };
 }
 
-export function publicPaper({ id, title, kind, examYear, durationSeconds, questions, uploadedPdf }) {
-  return { id, title, kind, examYear, durationSeconds, questionCount: questions.length, uploadedPdf };
+export function publicPaper({ id, title, kind, examYear, durationSeconds, questions, uploadedPdf, hasSolutions }) {
+  return { id, title, kind, examYear, durationSeconds, questionCount: questions.length, uploadedPdf, ...(hasSolutions ? { hasSolutions: true } : {}) };
 }
 
 export function grade(paper, responses) {

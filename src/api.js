@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { analyzePdfPage, pdfAiBodyLimit } from './pdf-ai.js';
-import { pdfImportBodyLimit, publishPdfPaper } from './pdf-import.js';
+import { pdfImportBodyLimit, pdfSolutionsId, publishPdfPaper } from './pdf-import.js';
 import { serveStatic } from './static.js';
 import { authorize, authorizeAttempt, newToken, staffActor, staffPaperView, tokenHash } from './access.js';
 import {
@@ -261,10 +261,27 @@ export function createApi({ store, staff = new Map(), clock = Date.now, staticDi
   return createServer(async (request, response) => {
     try {
       if (serveStatic(request, response, staticDir)) return;
-      const media = /^\/api\/papers\/([a-z0-9-]{1,64})\/media\/([a-z0-9-]{1,64})$/.exec(
-        new URL(request.url, 'http://localhost').pathname
-      );
+      const pathname = new URL(request.url, 'http://localhost').pathname;
+      const solutions = /^\/api\/attempts\/([a-z0-9-]{1,64})\/solutions$/.exec(pathname);
+      if (solutions && request.method === 'GET') {
+        const attempt = await store.attempt(solutions[1]);
+        authorizeAttempt(request, attempt);
+        demand(attempt.submitted_at !== null, 403, 'Submit your attempt before opening worked solutions.');
+        const bytes = await store.media(attempt.paper_id, pdfSolutionsId);
+        demand(bytes, 404, 'Worked solutions are unavailable for this test.');
+        response.writeHead(200, {
+          'Content-Type': 'application/pdf',
+          'Content-Disposition': 'attachment; filename="worked-solutions.pdf"',
+          'Content-Length': bytes.length,
+          'Cache-Control': 'private, no-store',
+          'X-Content-Type-Options': 'nosniff'
+        });
+        response.end(bytes);
+        return;
+      }
+      const media = /^\/api\/papers\/([a-z0-9-]{1,64})\/media\/([a-z0-9-]{1,64})$/.exec(pathname);
       if (media && request.method === 'GET') {
+        demand(media[2] !== pdfSolutionsId, 404, 'Question image not found.');
         const bytes = await store.media(media[1], media[2]);
         demand(bytes, 404, 'Question image not found.');
         response.writeHead(200, {

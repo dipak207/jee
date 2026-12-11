@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -53,7 +54,7 @@ async function setup(t, path = ':memory:') {
     return result;
   }
   const start = (body = {}) => api('POST', `/papers/${demoId}/attempts`, { body, status: 201 });
-  return { api, start, tokens, close, setTime: (value) => { time = value; } };
+  return { api, start, tokens, close, origin, setTime: (value) => { time = value; } };
 }
 
 test('guest access, hidden keys, concurrent response writes, clear and final score', async (t) => {
@@ -205,4 +206,43 @@ test('fullscreen violations are deduplicated and the tenth finalizes saved answe
   assert.deepEqual(await violation(11), result);
   assert.deepEqual(await api('GET', route, { token }), result);
   await api('PUT', `${route}/responses/carbon`, { token, body: { answer: 'B', flagged: false }, status: 409 });
+});
+
+test('structured 2026 paper shows numbered choices and releases the solutions PDF after submission', async (t) => {
+  const { api, origin, tokens } = await setup(t);
+  const importId = randomUUID();
+  const solutionsPdf = Buffer.from('%PDF-1.4\n%%EOF\n');
+  const image = 'iVBORw0KGgoAAAANSUhEUgAAAAwAAAAMCAIAAADZF8uwAAAAF0lEQVR4nGP8//8/AyHARFDFqKIBUAQAP6kDFQZDzEYAAAAASUVORK5CYII=';
+  const { paper } = await api('POST', '/staff/pdf-imports', {
+    token: tokens.publisher, status: 201,
+    body: {
+      importId, confirmed: true, title: 'Sample numbered paper', examYear: 2026,
+      durationSeconds: 600, numberedChoices: true, solutionsPdf: solutionsPdf.toString('base64'),
+      questions: [{
+        number: 1, subject: 'mathematics', type: 'mcq', answer: 'B',
+        blocks: [{ text: 'Choose the answer.' }, { image }],
+        choices: ['a', 'b', 'c', 'd'].map((text) => [{ text }])
+      }]
+    }
+  });
+  assert.equal(paper.examYear, 2026);
+  assert.equal(paper.hasSolutions, true);
+  assert.equal((await fetch(`${origin}/api/papers/${importId}/media/worked-solutions`)).status, 404);
+  const started = await api('POST', `/papers/${importId}/attempts`, { body: {}, status: 201 });
+  const [question] = started.questions;
+  assert.equal(question.blocks[0].text, 'Choose the answer.');
+  assert.equal(question.options[1].text, 'Option 2');
+  assert.equal(question.correctAnswer, undefined);
+  const url = `${origin}/api/attempts/${started.id}/solutions`;
+  const headers = { Authorization: `Bearer ${started.accessToken}` };
+  assert.equal((await fetch(url, { headers })).status, 403);
+  await api('PUT', `/attempts/${started.id}/responses/q-1`, {
+    token: started.accessToken, body: { answer: 'B', flagged: false }
+  });
+  const submitted = await api('PUT', `/attempts/${started.id}/submission`, { token: started.accessToken });
+  assert.equal(submitted.result.score, 4);
+  assert.equal(submitted.result.questions[0].correctAnswer, 'B');
+  const downloaded = await fetch(url, { headers });
+  assert.equal(downloaded.headers.get('content-type'), 'application/pdf');
+  assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()), solutionsPdf);
 });

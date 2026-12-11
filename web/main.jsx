@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { enterFullscreen, readSession, request, subjectLabels, writeSession } from './client.js';
 import { QuestionImages } from './QuestionImages.jsx';
+import { PrintedContent } from './PrintedContent.jsx';
 import { Exam } from './Exam.jsx';
 import { MathText } from './MathText.jsx';
 import 'katex/dist/katex.min.css';
@@ -57,13 +58,34 @@ function Catalogue({ papers, error, loading, onStart, starting, shared }) {
 
 function answerText(question, value) {
   if (value === null) return 'Unanswered';
-  if (question.type === 'numeric' || question.figures?.length) return String(value);
+  if (question.type === 'numeric') return String(value);
   const option = question.options.find((item) => item.id === value);
+  if (question.blocks?.length || question.figures?.length) return option?.text ?? String(value);
   return option ? `${option.id}. ${option.text}` : String(value);
 }
 
-function Results({ attempt, onBack }) {
+function Results({ attempt, token, onBack, shared }) {
   const [filter, setFilter] = useState('all');
+  const [solutionsStatus, setSolutionsStatus] = useState('');
+
+  async function downloadSolutions() {
+    setSolutionsStatus('Downloading…');
+    try {
+      const response = await fetch(`/api/attempts/${attempt.id}/solutions`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (!response.ok) throw new Error('Could not download the PDF.');
+      const url = URL.createObjectURL(await response.blob());
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'worked-solutions.pdf';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 30_000);
+      setSolutionsStatus('');
+    } catch {
+      setSolutionsStatus('Could not download the PDF. Try again.');
+    }
+  }
   useEffect(() => {
     if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
   }, []);
@@ -75,12 +97,17 @@ function Results({ attempt, onBack }) {
   }[attempt.completionReason] ?? 'Your attempt is complete.';
 
   return <>
-    <Brand><button type="button" className="button secondary" onClick={onBack}>Back to tests</button></Brand>
+    <Brand><button type="button" className="button secondary" onClick={onBack}>{shared ? 'Back to test' : 'Back to tests'}</button></Brand>
     <main className="page results">
       <section className="intro">
         <p className="eyebrow">{attempt.paper.title}</p>
         <h1>Test results</h1>
         <p role="status">{reason}</p>
+        {attempt.paper.hasSolutions && <>
+          <button type="button" className="button secondary" onClick={() => void downloadSolutions()}
+            disabled={solutionsStatus === 'Downloading…'}>Download worked solutions</button>
+          {solutionsStatus && <p role="status">{solutionsStatus}</p>}
+        </>}
       </section>
       <dl className="scores">
         <div><dt>Score</dt><dd>{result.score} <small>/ {result.maxScore}</small></dd></div>
@@ -97,6 +124,7 @@ function Results({ attempt, onBack }) {
         <h2>Review answers</h2>
         <label>Show <select value={filter} onChange={(event) => setFilter(event.target.value)}>
           <option value="all">All questions</option>
+          <option value="correct">Correct</option>
           <option value="wrong">Incorrect</option>
           <option value="unanswered">Unanswered</option>
           <option value="flagged">Marked for review</option>
@@ -106,11 +134,18 @@ function Results({ attempt, onBack }) {
         if (filter !== 'all' && (filter === 'flagged' ? !question.flagged : question.outcome !== filter)) return null;
         return <article className="review-question" key={question.id}>
           <div className="question-meta">
-            <h3>Question {index + 1}</h3><span>{question.marks > 0 ? '+' : ''}{question.marks} marks</span>
+            <h3>Question {index + 1}</h3>
+            <span>{{ correct: 'Correct', wrong: 'Incorrect', unanswered: 'Unanswered' }[question.outcome]}
+              {' · '}{question.marks > 0 ? '+' : ''}{question.marks} marks</span>
           </div>
-          {question.figures?.length ? <QuestionImages question={question} />
-            : <p className="prompt"><MathText>{question.prompt}</MathText></p>}
-          {question.options && !question.figures?.length && <ol className="review-options" type="A">
+          {question.blocks?.length ? <PrintedContent blocks={question.blocks} />
+            : question.figures?.length ? <QuestionImages question={question} />
+              : <p className="prompt"><MathText>{question.prompt}</MathText></p>}
+          {question.options?.some((option) => option.blocks?.length) &&
+            <ul className="review-structured-options">{question.options.map((option) => <li key={option.id}>
+              <strong>{option.text}</strong><PrintedContent blocks={option.blocks} compact />
+            </li>)}</ul>}
+          {question.options && !question.blocks?.length && !question.figures?.length && <ol className="review-options" type="A">
             {question.options.map((option) => <li key={option.id}><MathText>{option.text}</MathText></li>)}
           </ol>}
           <div className="review-answers">
@@ -210,10 +245,9 @@ function App({ paperId }) {
     setAttempt(null);
     setSession(null);
     setResumeError('');
-    if (paperId) window.location.assign('/');
   }
 
-  if (attempt?.status === 'submitted') return <Results attempt={attempt} onBack={back} />;
+  if (attempt?.status === 'submitted') return <Results attempt={attempt} token={session?.token} onBack={back} shared={Boolean(paperId)} />;
   if (attempt && session) return <Exam attempt={attempt} session={session} acceptAttempt={acceptAttempt} />;
   if (resuming || resumeError) return <><Brand /><main className="page">
     <h1>Resuming your test</h1>

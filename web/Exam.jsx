@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { QuestionImages } from './QuestionImages.jsx';
+import { PrintedContent } from './PrintedContent.jsx';
 import { MathText } from './MathText.jsx';
 import { request, secondsLabel, subjectLabels } from './client.js';
 import { useExamGuard } from './useExamGuard.js';
@@ -74,7 +75,7 @@ export function Exam({ attempt, session, acceptAttempt }) {
   const question = questions[current];
   const response = attempt.responses[question.id];
   const choice = Object.hasOwn(drafts, question.id) ? drafts[question.id] : response?.answer ?? null;
-  const subjects = Object.keys(subjectLabels).filter((subject) => questions.some((item) => item.subject === subject));
+  const subjects = [...new Set(questions.map((item) => item.subject))];
   const subjectQuestions = questions.filter((item) => item.subject === question.subject);
   const answered = Object.values(attempt.responses).filter((item) => item.answer !== null).length;
   const expired = seconds === 0;
@@ -184,8 +185,9 @@ export function Exam({ attempt, session, acceptAttempt }) {
               <h2 ref={title} tabIndex={-1}>Question {current + 1}</h2>
               <span>+4 correct · −1 incorrect</span>
             </div>
-            {question.figures?.length ? <QuestionImages key={question.id} question={question} />
-              : <p className="prompt"><MathText>{question.prompt}</MathText></p>}
+            {question.blocks?.length ? <PrintedContent key={question.id} blocks={question.blocks} />
+              : question.figures?.length ? <QuestionImages key={question.id} question={question} />
+                : <p className="prompt"><MathText>{question.prompt}</MathText></p>}
             {question.figures?.length > 0 && question.type === 'mcq' &&
               <p className="printed-option-hint">Select the printed choice. A–D also correspond to 1–4.</p>}
             {question.type === 'mcq'
@@ -193,8 +195,12 @@ export function Exam({ attempt, session, acceptAttempt }) {
                 {question.options.map((option) => <label className="option" key={option.id}>
                   <input type="radio" name={question.id} value={option.id}
                     checked={choice === option.id} onChange={() => changeChoice(option.id)} />
-                  {!question.figures?.length && <span className="option-key" aria-hidden="true">{option.id}</span>}
-                  <MathText>{option.text}</MathText>
+                  {option.blocks?.length ? <span className="structured-option">
+                    <span>{option.text}</span><PrintedContent blocks={option.blocks} compact />
+                  </span> : <>
+                    {!question.figures?.length && !question.blocks?.length && <span className="option-key" aria-hidden="true">{option.id}</span>}
+                    <MathText>{option.text}</MathText>
+                  </>}
                 </label>)}
               </div>
               : <NumericAnswer value={choice === null ? '' : String(choice)} onChange={(value) => {
