@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { validateMath } from '../shared/math.js';
 import {
   demand, publicPaper, readAnswer, readPaper, requireSubject, validatePaper
 } from './domain.js';
@@ -53,7 +54,13 @@ export function publishPdfPaper(store, body, actor, now) {
       if (Object.hasOwn(block, 'text')) {
         demand(typeof block.text === 'string' && block.text.trim().length > 0 && block.text.length <= 3500,
           400, `Question ${number} has an invalid text block.`);
-        return { text: block.text.trim() };
+        const text = block.text.trim();
+        try {
+          validateMath(text);
+        } catch {
+          demand(false, 400, `Question ${number} has invalid math in a content block.`);
+        }
+        return { text };
       }
       return { figure: saveImage(block.image, number) };
     });
